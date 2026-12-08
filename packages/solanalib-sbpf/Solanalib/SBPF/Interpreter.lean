@@ -413,7 +413,7 @@ def bpfInterp : Nat → BpfBin → BpfState → Bool → U64 → BpfState
       if insnSize * pc.toNat < prog.length then
         if curCu.toNat ≥ remainCu.toNat then .eflag
         else
-          match findInstr pc.toNat prog with
+          match findInstr pc.toNat prog sv with
           | none => .eflag
           | some ins =>
             bpfInterp n prog

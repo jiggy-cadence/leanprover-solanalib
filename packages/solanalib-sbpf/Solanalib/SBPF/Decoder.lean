@@ -16,6 +16,7 @@ list at a given program counter and decodes it.
 
 ## Main definitions
 * `Solanalib.SBPF.decode` — decode one instruction from its fields.
+* `Solanalib.SBPF.memOpcodeV2` — read a `v2` load or store opcode.
 * `Solanalib.SBPF.findInstr` — locate and decode the instruction at a PC.
 -/
 
@@ -170,9 +171,36 @@ private def le32 (l : BpfBin) (i : Nat) : U32 :=
   (((l.getD (i + 2) 0).setWidth 32) <<< 16) |||
   (((l.getD (i + 3) 0).setWidth 32) <<< 24)
 
+/-- The `v1` opcode of the load or store that a `v2` opcode names. In `v2`
+(SIMD-0173, `move_memory_instruction_classes`) loads take `0x2c`, `0x3c`, `0x8c`
+and `0x9c`, and stores take `0x27`, `0x37`, `0x87` and `0x97` (immediate) and
+`0x2f`, `0x3f`, `0x8f` and `0x9f` (register). In `v1` most of these are
+multiply, divide, modulo and negate, which `v2` drops. The `v1` load and store
+opcodes are invalid in `v2` and map to `none`; every other opcode maps to
+itself. -/
+def memOpcodeV2 (opc : U8) : Option U8 :=
+  if opc = 0x2c then some 0x71
+  else if opc = 0x3c then some 0x69
+  else if opc = 0x8c then some 0x61
+  else if opc = 0x9c then some 0x79
+  else if opc = 0x27 then some 0x72
+  else if opc = 0x37 then some 0x6a
+  else if opc = 0x87 then some 0x62
+  else if opc = 0x97 then some 0x7a
+  else if opc = 0x2f then some 0x73
+  else if opc = 0x3f then some 0x6b
+  else if opc = 0x8f then some 0x63
+  else if opc = 0x9f then some 0x7b
+  else if opc = 0x61 || opc = 0x69 || opc = 0x71 || opc = 0x79 ||
+      opc = 0x62 || opc = 0x6a || opc = 0x72 || opc = 0x7a ||
+      opc = 0x63 || opc = 0x6b || opc = 0x73 || opc = 0x7b then none
+  else some opc
+
 /-- Locate and decode the instruction at program counter `pc` in byte list `l`
-(`bpf_find_instr`). Handles the 16-byte `0x18` load-immediate form. -/
-def findInstr (pc : Nat) (l : BpfBin) : Option BpfInstruction :=
+(`bpf_find_instr`) under version `v`. Handles the 16-byte `0x18`
+load-immediate form, and reads load and store opcodes through `memOpcodeV2` in
+`v2`. -/
+def findInstr (pc : Nat) (l : BpfBin) (v : SBPFV := .v1) : Option BpfInstruction :=
   let npc := pc * insnSize
   if l.length < npc + 8 then none
   else
@@ -187,6 +215,9 @@ def findInstr (pc : Nat) (l : BpfBin) : Option BpfInstruction :=
       else
         let imm2 := le32 l (npc + 12)
         (BpfIReg.ofU4 dst).map fun dstR => .ldImm dstR imm imm2
-    else decode op dst src off imm
+    else
+      match (match v with | .v1 => some op | .v2 => memOpcodeV2 op) with
+      | none => none
+      | some opc => decode opc dst src off imm
 
 end Solanalib.SBPF
