@@ -146,23 +146,21 @@ def evalLe (dst : BpfIReg) (imm : U32) (rs : RegMap) (isV1 : Bool) : RegOutcome 
   else .okn
 
 /-- Big-endian byte swap (`eval_be`): reverse the bytes before reassembly.
-`v1`-only. -/
-def evalBe (dst : BpfIReg) (imm : U32) (rs : RegMap) (isV1 : Bool) : RegOutcome :=
-  if isV1 then
-    let dv := rs dst
-    if imm = 16 then
-      match u16OfU8List (u8ListOfU16 (dv.setWidth 16)).reverse with
-      | some v => .oks (setReg rs dst (v.setWidth 64))
-      | none => .okn
-    else if imm = 32 then
-      match u32OfU8List (u8ListOfU32 (dv.setWidth 32)).reverse with
-      | some v => .oks (setReg rs dst (v.setWidth 64))
-      | none => .okn
-    else if imm = 64 then
-      match u64OfU8List (u8ListOfU64 dv).reverse with
-      | some v => .oks (setReg rs dst v)
-      | none => .okn
-    else .okn
+Available in both versions: SIMD-0173 removes only `le` in `v2`. -/
+def evalBe (dst : BpfIReg) (imm : U32) (rs : RegMap) : RegOutcome :=
+  let dv := rs dst
+  if imm = 16 then
+    match u16OfU8List (u8ListOfU16 (dv.setWidth 16)).reverse with
+    | some v => .oks (setReg rs dst (v.setWidth 64))
+    | none => .okn
+  else if imm = 32 then
+    match u32OfU8List (u8ListOfU32 (dv.setWidth 32)).reverse with
+    | some v => .oks (setReg rs dst (v.setWidth 64))
+    | none => .okn
+  else if imm = 64 then
+    match u64OfU8List (u8ListOfU64 dv).reverse with
+    | some v => .oks (setReg rs dst v)
+    | none => .okn
   else .okn
 
 /-- OR a high-order 32-bit immediate into the top half of `dst` (`eval_hor64`).
@@ -356,7 +354,7 @@ def step (pc : U64) (ins : BpfInstruction) (rs : RegMap) (m : Mem) (ss : StackSt
   | .alu bop d sop => stepRegOutcome (evalAlu32 bop d sop rs isV1) pc m ss sv fm curCu remainCu
   | .alu64 bop d sop => stepRegOutcome (evalAlu64 bop d sop rs isV1) pc m ss sv fm curCu remainCu
   | .le dst imm => stepRegOutcome (evalLe dst imm rs isV1) pc m ss sv fm curCu remainCu
-  | .be dst imm => stepRegOutcome (evalBe dst imm rs isV1) pc m ss sv fm curCu remainCu
+  | .be dst imm => stepRegOutcome (evalBe dst imm rs) pc m ss sv fm curCu remainCu
   | .neg32Reg dst => stepRegOutcome (evalNeg32 dst rs isV1) pc m ss sv fm curCu remainCu
   | .neg64Reg dst => stepRegOutcome (evalNeg64 dst rs isV1) pc m ss sv fm curCu remainCu
   | .hor64Imm dst imm => stepRegOutcome (evalHor64 dst imm rs isV1) pc m ss sv fm curCu remainCu
