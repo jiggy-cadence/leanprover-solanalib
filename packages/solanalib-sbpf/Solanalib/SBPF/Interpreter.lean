@@ -274,7 +274,10 @@ private def emptyFrame : CallFrame :=
 
 /-- Push a new call frame, saving `BR6`–`BR9` and the frame pointer
 (`push_frame`). Returns `none` (with `rs` unchanged) when the call stack is
-full. -/
+full. In `v1` the frame pointer `BR10` of the callee moves to the next fixed
+frame. In `v2` it is left as it is: the program moves its own frame with
+`add64 r10, imm` (SIMD-0166, `manual_stack_frame_bump`), so the callee starts
+at the frame pointer of the caller. -/
 def pushFrame (rs : RegMap) (ss : StackState) (isV1 : Bool) (pc : U64)
     (gaps : Bool) : Option StackState × RegMap :=
   let frame : CallFrame :=
@@ -289,7 +292,7 @@ def pushFrame (rs : RegMap) (ss : StackState) (isV1 : Bool) (pc : U64)
       else ss.stackPointer
     let frames' := ss.callFrames.set ss.callDepth.toNat frame
     (some { callDepth := depth', stackPointer := sp', callFrames := frames' },
-     setReg rs .br10 sp')
+     if isV1 then setReg rs .br10 sp' else rs)
 
 /-- Call the function whose address is in a register (`eval_callReg`). -/
 def evalCallReg (src : BpfIReg) (imm : U32) (rs : RegMap) (ss : StackState)
