@@ -72,11 +72,79 @@ example :
 
 /-! ## 32-bit sign extension
 
-`add32 r0, 0x80000000` lands a value with bit 31 set, which is sign-extended
-into the upper word — so `r0 = 0xFFFFFFFF80000000`. -/
+In `v1`, `add32 r0, 0x80000000` lands a value with bit 31 set, which is
+sign-extended into the upper word — so `r0 = 0xFFFFFFFF80000000`. `v2` zero-extends
+every 32-bit result and sign-extends the source of a register `mov32` instead
+(SIMD-0174), as the `ADD32`, `SUB32` and `MOV32_REG` arms of `Interpreter::step`
+in `anza-xyz/sbpf` do. -/
+
+/-- `run`, for a `v1` program. -/
+def runV1 (prog : BpfBin) : Option U64 :=
+  match bpfInterp 64 prog (initBpfState initRegMap initMem 64 .v1) true 0x100000000 with
+  | .success v => some v
+  | _ => none
+
+/-- `v1`: `mov64 r0, 0; add32 r0, 0x80000000; exit` sign-extends the result. -/
+example :
+    runV1 [0xb7, 0x00, 0, 0, 0, 0, 0, 0,
+           0x04, 0x00, 0, 0, 0x00, 0x00, 0x00, 0x80,
+           0x95, 0, 0, 0, 0, 0, 0, 0] = some 0xFFFFFFFF80000000 := by native_decide
+
+/-- `v1`: `mov64 r0, 0; sub32 r0, 1; exit` gives `-1` sign-extended. -/
+example :
+    runV1 [0xb7, 0x00, 0, 0, 0, 0, 0, 0,
+           0x14, 0x00, 0, 0, 1, 0, 0, 0,
+           0x95, 0, 0, 0, 0, 0, 0, 0] = some 0xFFFFFFFFFFFFFFFF := by native_decide
+
+/-- `v1`: `mov32 r1, 0x80000000; mov32 r0, r1; exit` zero-extends the source. -/
+example :
+    runV1 [0xb4, 0x01, 0, 0, 0x00, 0x00, 0x00, 0x80,
+           0xbc, 0x10, 0, 0, 0, 0, 0, 0,
+           0x95, 0, 0, 0, 0, 0, 0, 0] = some 0x80000000 := by native_decide
+
+/-- `v2`: `mov64 r0, 0; add32 r0, 0x80000000; exit` zero-extends the result. -/
 example :
     run [0xb7, 0x00, 0, 0, 0, 0, 0, 0,
          0x04, 0x00, 0, 0, 0x00, 0x00, 0x00, 0x80,
+         0x95, 0, 0, 0, 0, 0, 0, 0] = some 0x80000000 := by native_decide
+
+/-- `v2`: `mov64 r0, 0x7fffffff; mov64 r1, 1; add32 r0, r1; exit` zero-extends the
+result. -/
+example :
+    run [0xb7, 0x00, 0, 0, 0xff, 0xff, 0xff, 0x7f,
+         0xb7, 0x01, 0, 0, 1, 0, 0, 0,
+         0x0c, 0x10, 0, 0, 0, 0, 0, 0,
+         0x95, 0, 0, 0, 0, 0, 0, 0] = some 0x80000000 := by native_decide
+
+/-- `v2`: `mov64 r0, 1; sub32 r0, 0; exit` computes `0 - 1` (the `v2` operand
+order) and zero-extends it. -/
+example :
+    run [0xb7, 0x00, 0, 0, 1, 0, 0, 0,
+         0x14, 0x00, 0, 0, 0, 0, 0, 0,
+         0x95, 0, 0, 0, 0, 0, 0, 0] = some 0xFFFFFFFF := by native_decide
+
+/-- `v2`: `mov64 r0, 0; mov64 r1, 1; sub32 r0, r1; exit` zero-extends the result. -/
+example :
+    run [0xb7, 0x00, 0, 0, 0, 0, 0, 0,
+         0xb7, 0x01, 0, 0, 1, 0, 0, 0,
+         0x1c, 0x10, 0, 0, 0, 0, 0, 0,
+         0x95, 0, 0, 0, 0, 0, 0, 0] = some 0xFFFFFFFF := by native_decide
+
+/-- `v2`: `mov32 r1, 0x80000000; mov32 r0, r1; exit` sign-extends the source. -/
+example :
+    run [0xb4, 0x01, 0, 0, 0x00, 0x00, 0x00, 0x80,
+         0xbc, 0x10, 0, 0, 0, 0, 0, 0,
          0x95, 0, 0, 0, 0, 0, 0, 0] = some 0xFFFFFFFF80000000 := by native_decide
+
+/-- `v2`: `mov32 r0, 0x80000000; exit` still zero-extends an immediate. -/
+example :
+    run [0xb4, 0x00, 0, 0, 0x00, 0x00, 0x00, 0x80,
+         0x95, 0, 0, 0, 0, 0, 0, 0] = some 0x80000000 := by native_decide
+
+/-- `v2`: `mov64 r0, -1; add32 r0, 1; exit` clears the upper word. -/
+example :
+    run [0xb7, 0x00, 0, 0, 0xff, 0xff, 0xff, 0xff,
+         0x04, 0x00, 0, 0, 1, 0, 0, 0,
+         0x95, 0, 0, 0, 0, 0, 0, 0] = some 0 := by native_decide
 
 end SolanalibTest.SBPF.Interpreter

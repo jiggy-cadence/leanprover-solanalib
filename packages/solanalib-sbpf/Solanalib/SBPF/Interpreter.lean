@@ -16,9 +16,11 @@ function `step`, and the fuel-bounded driver `bpfInterp`.
 
 Registers are raw `U64`; signed behaviour is expressed with `BitVec`'s signed
 operations (`sdiv`/`srem`/`slt`/`sshiftRight`) and sign-extension, faithful to
-the source theory. Note the sBPF-specific quirk (Challenge 1 of the paper): the
-32-bit `ADD`/`SUB`/`MUL` results are *sign-extended* into the 64-bit register,
-whereas the logical/shift results are zero-extended.
+the source theory. Note the sBPF-specific quirk (Challenge 1 of the paper): in
+`v1` the 32-bit `ADD`/`SUB`/`MUL` results are *sign-extended* into the 64-bit
+register, whereas the logical/shift results are zero-extended. `v2` zero-extends
+every 32-bit result and sign-extends the source of a register `MOV32` instead
+(SIMD-0174, `explicit_sign_extension_of_results` in `anza-xyz/sbpf`).
 
 ## Main definitions
 * `Solanalib.SBPF.step` — execute one instruction, yielding a `BpfState`.
@@ -45,20 +47,28 @@ def sndOp64 (sop : SndOp) (rs : RegMap) : U64 :=
 
 /-! ## ALU -/
 
-/-- 32-bit ALU (`eval_alu32`). Add/sub/mul sign-extend the 32-bit result;
-the rest zero-extend. `mul`/`div`/`mod` are `v1`-only. -/
+/-- The 64-bit value of a 32-bit add/sub/mul result: sign-extended in `v1`,
+zero-extended in `v2` (SIMD-0174, `explicit_sign_extension_of_results` in
+`anza-xyz/sbpf`). -/
+def alu32Result (x : U32) (isV1 : Bool) : U64 :=
+  if isV1 then x.signExtend 64 else x.setWidth 64
+
+/-- 32-bit ALU (`eval_alu32`). Add/sub/mul extend the 32-bit result with
+`alu32Result` (sign in `v1`, zero in `v2`); the rest zero-extend. A register
+`mov` zero-extends in `v1` and sign-extends in `v2`; an immediate `mov`
+zero-extends in both. `mul`/`div`/`mod` are `v1`-only. -/
 def evalAlu32 (bop : Binop) (dst : BpfIReg) (sop : SndOp) (rs : RegMap)
     (isV1 : Bool) : RegOutcome :=
   let dv : U32 := (rs dst).setWidth 32
   let sv : U32 := sndOp32 sop rs
   match bop with
-  | .add => .oks (setReg rs dst ((dv + sv).signExtend 64))
+  | .add => .oks (setReg rs dst (alu32Result (dv + sv) isV1))
   | .sub =>
       match sop with
-      | .reg _ => .oks (setReg rs dst ((dv - sv).signExtend 64))
+      | .reg _ => .oks (setReg rs dst (alu32Result (dv - sv) isV1))
       | .imm _ =>
-          if isV1 then .oks (setReg rs dst ((dv - sv).signExtend 64))
-          else .oks (setReg rs dst ((sv - dv).signExtend 64))
+          if isV1 then .oks (setReg rs dst (alu32Result (dv - sv) isV1))
+          else .oks (setReg rs dst (alu32Result (sv - dv) isV1))
   | .mul => if isV1 then .oks (setReg rs dst ((dv * sv).signExtend 64)) else .okn
   | .div =>
       if isV1 then
@@ -73,7 +83,10 @@ def evalAlu32 (bop : Binop) (dst : BpfIReg) (sop : SndOp) (rs : RegMap)
         else .oks (setReg rs dst ((dv % sv).setWidth 64))
       else .okn
   | .xor => .oks (setReg rs dst ((dv ^^^ sv).setWidth 64))
-  | .mov => .oks (setReg rs dst (sv.setWidth 64))
+  | .mov =>
+      match sop with
+      | .reg _ => .oks (setReg rs dst (if isV1 then sv.setWidth 64 else sv.signExtend 64))
+      | .imm _ => .oks (setReg rs dst (sv.setWidth 64))
   | .lsh => .oks (setReg rs dst ((dv <<< (sv &&& 31).toNat).setWidth 64))
   | .rsh => .oks (setReg rs dst ((dv >>> (sv &&& 31).toNat).setWidth 64))
   | .arsh => .oks (setReg rs dst ((dv.sshiftRight (sv &&& 31).toNat).setWidth 64))
